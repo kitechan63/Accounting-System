@@ -1,0 +1,190 @@
+openapi: "3.0.3"
+info:
+  title: "Accounting AI PRD - Service Spec"
+  version: "1.0.0"
+  description: |
+    AI 專用 PRD 的規格化描述，包含 AI 服務 API、數據流水線、模型類型與指標。
+
+components:
+  schemas:
+    OCRRequest:
+      type: object
+      properties:
+        file_id:
+          type: string
+        file_name:
+          type: string
+        company_id:
+          type: integer
+    OCRResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        extracted_fields:
+          type: object
+    ClassifyRequest:
+      type: object
+      properties:
+        description:
+          type: string
+        amount:
+          type: number
+        vendor:
+          type: string
+        company_id:
+          type: integer
+    ClassifyResponse:
+      type: object
+      properties:
+        suggestions:
+          type: array
+          items:
+            type: object
+            properties:
+              account_code:
+                type: string
+              confidence:
+                type: number
+    AnomalyRequest:
+      type: object
+      properties:
+        company_id:
+          type: integer
+        from_date:
+          type: string
+          format: date
+        to_date:
+          type: string
+          format: date
+    ForecastRequest:
+      type: object
+      properties:
+        company_id:
+          type: integer
+        horizon_days:
+          type: integer
+paths:
+  /ai/ocr:
+    post:
+      summary: "上傳單據進行 OCR 與欄位擷取"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                company_id:
+                  type: integer
+      responses:
+        '200':
+          description: 'OCR 結果'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OCRResponse'
+
+  /ai/classify-entry:
+    post:
+      summary: '對憑證或發票提供科目建議'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClassifyRequest'
+      responses:
+        '200':
+          description: '分類建議（Top N）'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClassifyResponse'
+
+  /ai/anomalies:
+    get:
+      summary: '查詢異常偵測結果'
+      parameters:
+        - in: query
+          name: company_id
+          schema:
+            type: integer
+        - in: query
+          name: from_date
+          schema:
+            type: string
+            format: date
+        - in: query
+          name: to_date
+          schema:
+            type: string
+            format: date
+      responses:
+        '200':
+          description: '異常事件列表'
+
+  /ai/forecast/cashflow:
+    post:
+      summary: '現金流短期預測'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForecastRequest'
+      responses:
+        '200':
+          description: '預測結果（時間序列與不確定性估計）'
+
+# AI 模組說明 (metadata)
+ai_pipeline:
+  extract:
+    sources: ["journal_lines", "invoices", "bank_transactions"]
+    anonymize: true
+  transform:
+    features:
+      - text_embeddings
+      - amount_scaled
+      - time_features
+      - vendor_normalized
+  load:
+    feature_store: "postgresql_features" # or vector DB
+
+models:
+  ocr:
+    type: "commercial|open-source"
+    recommended: "Google Vision / Tesseract + post-processing"
+    metrics:
+      - cer: "字符錯誤率"
+  classifier:
+    type: "text + structured"
+    recommended: "fine-tuned transformer for text + gradient boosting for structured"
+    metrics:
+      - top1_accuracy: 0.85
+      - top3_accuracy: 0.95
+  anomaly:
+    type: "unsupervised"
+    recommended: "IsolationForest / Autoencoder"
+    metrics:
+      - precision_at_k: "按稽核人員驗證"
+  forecast:
+    type: "time-series"
+    recommended: "Prophet / LSTM / Transformer"
+    metrics:
+      - mae
+      - mape
+
+privacy_and_ops:
+  data_retention: "raw_documents 90 days; features 2 years"
+  training_data_controls:
+    - anonymize_identifiers: true
+    - opt_out_support: true
+  model_versioning: "mlflow or dvc"
+  monitoring:
+    - data_drift: true
+    - concept_drift: true
+    - prediction_latency_threshold_ms: 200
